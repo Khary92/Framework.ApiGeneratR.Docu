@@ -4,6 +4,8 @@ title: Overview
 ---
 
 
+# Overview
+
 The following guide will walk you through the process of setting up an ApiGeneratR-based solution.
 It will guide you through the steps of generating API infrastructure,
 setting up the shared definitions, and integrating the generated code into your new project.

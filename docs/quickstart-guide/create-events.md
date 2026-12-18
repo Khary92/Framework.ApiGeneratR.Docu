@@ -1,25 +1,24 @@
 ---
-sidebar_position: 3
+sidebar_position: 4
 title: Defining Events
 ---
 
 # Defining Events
 
-Events complement commands and requests. While requests flow from the client to the server, **events** are pushed from the server to one or more clients.
-
-They are primarily used to notify clients about state changes or newly available data in real time.
+While requests flow from the client to the server, **events** are pushed from the server to clients in real time over
+WebSockets. Use them to tell clients that something changed.
 
 ## 1. The `Event` Attribute
 
-Each event must be decorated with the `[Event]` attribute. This allows the generator to create the required serialization and distribution infrastructure.
+Every event is a `partial record` decorated with `[Event(eventType, target)]`:
 
 ```csharp title="MessageReceivedEvent.cs"
 using ApiGeneratR.Attributes;
 
 namespace Api.Definitions.Events.Message;
 
-[Event("message-received")]
-public record MessageReceivedEvent(
+[Event("message-received", "Single")]
+public partial record MessageReceivedEvent(
     Guid Id,
     string ConversationId,
     Guid OriginUserId,
@@ -27,30 +26,66 @@ public record MessageReceivedEvent(
     DateTime TimeStamp);
 ```
 
-### Parameters
+| Parameter   | Description                                                                                       |
+|:------------|:--------------------------------------------------------------------------------------------------|
+| `eventType` | Identifier used to serialize and dispatch the event. It must be unique across the solution.       |
+| `target`    | Who receives the event, see below. Checked at compile time by the `APIANALYZE01` analyzer.         |
 
-- **Identifier**: The string parameter (for example, `"message-received"`) is used for internal serialization and event dispatching.
-- **Encapsulation**: Because these details are handled by generated code, you are free to choose any identifier format that fits your project.
-- **Uniqueness**: The identifier must be unique across the entire solution to avoid routing or dispatch conflicts.
+The record must be `partial`, because the generator adds members to it.
 
-## 2. Real-Time Communication
+## 2. Event Targets
 
-Unlike regular request/response interactions, events are typically delivered through a persistent connection such as WebSockets or SignalR.
+| Target           | Receivers                                                    | Generated member                       |
+|:-----------------|:-------------------------------------------------------------|:---------------------------------------|
+| `"Single"`       | All connections of one user, on any channel                  | `required Guid SingleId { get; init; }` |
+| `"Tenant"`       | All members of one tenant connected to `TenantChannel`       | `required Guid TenantId { get; init; }` |
+| an auth profile  | Everyone connected to the channel `<Profile>Channel`         | –                                      |
 
-ApiGeneratR handles the infrastructure required to distribute these events to connected clients.
+For `Single` and `Tenant`, the receiver is a required property, so the compiler makes sure you set it:
+
+```csharp
+var @event = new MessageReceivedEvent(message.Id, message.ConversationId, message.OriginUserId, message.Text,
+    message.TimeStamp)
+{
+    SingleId = targetUserId // the domain user id, as returned by IIdentityIdMapper
+};
+```
+
+For a profile target such as `"User"`, the event is broadcast to the channel `UserChannel`. That channel must exist in
+`apigeneratr_com_channels`, see [Event Channels](../setup/channels.md).
+
+## 3. Sending an Event
+
+The generator adds a `Send` method that wraps the event in an envelope and sends it to its target:
+
+```csharp
+await @event.Send(eventSender);
+```
+
+Every event also implements the generated `IWebsocketEvent` interface, so collected events can be sent together:
+
+```csharp
+IEnumerable<IWebsocketEvent> events = CollectEvents();
+await Task.WhenAll(events.Select(e => e.Send(eventSender)));
+```
+
+## 4. Receiving an Event
+
+On the client, the `IEventReceiver` deserializes incoming events and publishes them on the local event bus. Handle them
+in an [`[ApiConsumer]`](./create-client-service.md) class:
+
+```csharp
+[ApiConsumer(typeof(MessageReceivedEvent))]
+public partial class MessageService
+{
+    private Task HandleMessageReceivedEventAsync(MessageReceivedEvent @event)
+    {
+        // update state
+        return Task.CompletedTask;
+    }
+}
+```
 
 :::info Recommendation
-Use `record` types for events whenever possible. They are concise, immutable by default, and well suited for DTO-style payloads.
+Keep events small and use them to describe what changed. Clients can load more data with a query when they need it.
 :::
-
-## 3. Implementation Notes
-
-Use events whenever the server needs to notify one or more clients about changes that happen outside of a direct request/response flow.
-
-Typical examples include:
-
-- newly created or updated entities
-- background processing results
-- chat or notification messages
-- synchronization updates for connected clients
-```

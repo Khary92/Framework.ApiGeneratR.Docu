@@ -1,5 +1,5 @@
 ---
-sidebar_position: 2
+sidebar_position: 1
 title: Architecture Overview
 ---
 
@@ -46,6 +46,23 @@ ApiGeneratR follows the **CQRS (Command Query Responsibility Segregation)** patt
   responses.
 - **Event distribution**: The server processes requests and pushes resulting state changes to interested clients through
   events.
+
+## Request and Event Flow
+
+```text
+Client                         Server
+------                         ------
+Api.Commands.SendAsync(cmd) -> POST /{route}                generated endpoint
+                               authorization policy         from the auth profile
+                               ITenantInjector, IdentityId  from the token
+                               IMediator                    generated SourceMediator
+                               I{Request}Handler            your code
+                               @event.Send(eventSender)     generated
+WebSocketService            <- /ws/events/{channel}         generated, per channel
+IEventSubscriber / [ApiConsumer] handlers
+```
+
+Requests always use HTTP `POST` with a JSON body. Events always use WebSockets, wrapped in an `EventEnvelope`.
 
 ## Why This Structure Matters
 

@@ -1,41 +1,40 @@
-# Website
+# ApiGeneratR Documentation
 
-This website is built using [Docusaurus](https://docusaurus.io/), a modern static website generator.
+The documentation of [ApiGeneratR](https://github.com/Khary92/Framework.ApiGeneratR), built with
+[Docusaurus](https://docusaurus.io/) and published at
+[khary92.github.io/Framework.ApiGeneratR.Docu](https://khary92.github.io/Framework.ApiGeneratR.Docu/).
 
-## Installation
+## Structure
 
-```bash
-yarn
-```
+| Folder                     | Content                                                             |
+|:---------------------------|:--------------------------------------------------------------------|
+| `docs/setup`               | Global files, projects, dependencies, auth profiles, DI, channels   |
+| `docs/quickstart-guide`    | Requests, handlers, events and client services step by step         |
+| `docs/customization`       | Architecture, generated code, advanced options, diagnostics         |
+| `src/pages`                | Start page                                                          |
+| `static/img`               | Logo and diagrams                                                   |
 
 ## Local Development
 
 ```bash
-yarn start
+npm install
+npm start
 ```
 
-This command starts a local development server and opens up a browser window. Most changes are reflected live without having to restart the server.
+Starts a local server with live reload.
 
 ## Build
 
 ```bash
-yarn build
+npm run build
 ```
 
-This command generates static content into the `build` directory and can be served using any static contents hosting service.
+Writes the static site to `build`. Broken links fail the build.
 
 ## Deployment
 
-Using SSH:
-
 ```bash
-USE_SSH=true yarn deploy
+GIT_USER=<GitHub username> npm run deploy
 ```
 
-Not using SSH:
-
-```bash
-GIT_USER=<Your GitHub username> yarn deploy
-```
-
-If you are using GitHub pages for hosting, this command is a convenient way to build the website and push to the `gh-pages` branch.
+Builds the site and pushes it to the `gh-pages` branch.

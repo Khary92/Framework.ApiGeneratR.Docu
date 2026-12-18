@@ -1,79 +1,112 @@
 ---
 sidebar_position: 5
-title: Injecting Client Services
+title: Client Services
 ---
 
-# Injecting Client Services
+# Client Services
 
-You can access the generated client API through dependency injection by using `IApiContainer`.
+The generated client API is available through `IApiContainer`. For services that send requests or handle events, the
+`[ApiConsumer]` attribute removes most of the wiring.
 
-If you want a more convenient integration, you can decorate a service with the `[ApiConsumer]` attribute. This allows the generator to create a partial class that maps commonly used API interfaces to fields and automatically handles event subscription and unsubscription.
+## 1. Sending Requests
 
-This reduces boilerplate and helps avoid issues such as forgotten event deregistration.
+`IApiContainer` bundles everything a client needs:
 
-## 1. The `ApiConsumer` Attribute
+```csharp
+@inject IApiContainer Api
 
-You can decorate a client service with the `[ApiConsumer]` attribute.
+var users = await Api.Queries.SendAsync(new GetAllUsersQuery());
+var result = await Api.Commands.SendAsync(new CreateUserCommand(login, password, firstName, lastName));
+```
 
-When you do this, the generator creates a partial class for that service, injects the required API interfaces into fields, and wires up event handlers for the event types defined in the attribute.
+`SendAsync` is overloaded for every request, so the return type is always the response type of that request.
+
+Requests that need authorization send the token set with `SetToken(token)` as a bearer token. Without a token the
+request is sent anyway and the server answers `401`, unless `apigeneratr_throws_on_missing_token` makes the client
+throw an `InvalidOperationException` first. Non-success status codes throw an `HttpRequestException`.
+
+## 2. The `ApiConsumer` Attribute
+
+Decorate a `partial` class with `[ApiConsumer]` and list the events it handles:
 
 ```csharp title="UserService.cs"
 using Api.Definitions.Events.User;
+using Api.Definitions.Requests.Queries;
 using ApiGeneratR.Attributes;
 
 namespace Presentation.Web.State.User;
 
-[ApiConsumer(typeof(UserCreatedEvent), typeof(UserDeletedEvent), typeof(UserUpdatedEvent))]
-public partial class UserService
+[ApiConsumer(typeof(UserCreatedEvent), typeof(UserDeletedEvent))]
+public partial class UserService : IUserService
 {
-    private async Task HandleUserCreatedEventAsync(UserCreatedEvent @event)
+    public async Task InitializeAsync()
     {
-        // Handle UserCreatedEvent
+        var users = await Queries.SendAsync(new GetAllUsersQuery());
+        // ...
     }
 
-    private async Task HandleUserDeletedEventAsync(UserDeletedEvent @event)
+    private Task HandleUserCreatedEventAsync(UserCreatedEvent @event)
     {
-        // Handle UserDeletedEvent
+        // ...
+        return Task.CompletedTask;
     }
 
-    private async Task HandleUserUpdatedEventAsync(UserUpdatedEvent @event)
+    private Task HandleUserDeletedEventAsync(UserDeletedEvent @event)
     {
-        // Handle UserUpdatedEvent
+        // ...
+        return Task.CompletedTask;
     }
 }
 ```
 
-The event types passed to the attribute tell the generated partial class which events to subscribe to and which handler methods to call.
+For each listed event, the class needs a method `Task Handle{EventName}Async({EventName} @event)`. A missing handler is
+a compile error, so no event can be forgotten.
 
-Each declared event type must have a matching handler method in the service. If a required handler is missing, the project will fail to compile. This ensures that every configured event is handled explicitly.
+`[ApiConsumer]` without arguments is valid as well, for services that only send requests or manage the connection.
 
-## 2. Mapped Interfaces
+## 3. What Gets Generated
 
-The generated partial class can provide access to the following interfaces:
+The generated part of the class:
 
-| Interface | Description |
-| :--- | :--- |
-| `IApiContainer` | A facade that provides access to all interfaces required for server communication. It also exposes a `SetToken(string token)` method for assigning JWT tokens. For convenience, the generated partial class also provides a delegated `SetToken(string token)` method. |
-| `IWebSocketService` | Provides the event channel for receiving data from the server. After setting a token for authentication, this interface can be used to establish or close a WebSocket connection. |
-| `ICommandSender` | Provides asynchronous `SendAsync(...)` overloads for sending commands with strongly typed payloads defined in the shared API project. |
-| `IQuerySender` | Provides asynchronous `SendAsync(...)` overloads for sending queries with strongly typed payloads defined in the shared API project. |
-| `IEventPublisher` | Provides a `PublishAsync(...)` method for client-side event distribution to subscribed receivers. |
-| `IEventSubscriber` | Provides `Subscribe<TEvent>(...)` and `Unsubscribe<TEvent>(...)` methods for client-side event registration and deregistration. |
+- has a constructor that takes `IApiContainer`
+- exposes `Commands`, `Queries`, `EventReceiver`, `EventPublisher` and `EventSubscriber` as fields
+- provides a private `SetToken(string token)` that sets the token for requests and the WebSocket connection
+- subscribes all handlers in the constructor
+- implements `IDisposable` and unsubscribes them in `Dispose()`
 
-## 3. When to Use It
+Classes are only completed in projects listed in `apigeneratr_project_clients`.
 
-You do not need to use `[ApiConsumer]` if you prefer to work with `IApiContainer` directly.
+### Additional dependencies
 
-The attribute is mainly useful when you want:
+The generated constructor only takes `IApiContainer`. If the service needs more, add your own constructor and chain it:
 
-- less repetitive injection code
-- automatic event subscription management
-- a cleaner service implementation
-- reduced risk of missing unsubscription logic
+```csharp
+[ApiConsumer(typeof(MessageReceivedEvent))]
+public partial class MessageService : IMessageService
+{
+    private readonly ILoginService _loginService;
 
-:::info Note
-You can always inject and use `IApiContainer` directly if you do not want to rely on the generated partial class.
-
-The event publisher, event subscriber, and the `[ApiConsumer]` attribute can also be used for local event distribution.
-:::
+    public MessageService(IApiContainer apiContainer, ILoginService loginService) : this(apiContainer)
+    {
+        _loginService = loginService;
+    }
+}
 ```
+
+To run code at the end of the generated constructor, implement the partial method `OnPartialConstructorCalled()`.
+
+## 4. Available Interfaces
+
+| Interface          | Description                                                                                                                   |
+|:-------------------|:------------------------------------------------------------------------------------------------------------------------------|
+| `IApiContainer`    | Facade over everything below. `SetToken(string)` sets the token for all senders and the event receiver.                       |
+| `ICommandSender`   | `SendAsync(...)` overloads for all commands.                                                                                  |
+| `IQuerySender`     | `SendAsync(...)` overloads for all queries.                                                                                   |
+| `IEventReceiver`   | `ConnectAsync(Uri, CancellationToken)` and `DisposeAsync()` for the WebSocket connection, see [Event Channels](../setup/channels.md). |
+| `IEventPublisher`  | `PublishAsync<TEvent>(TEvent)` on the local event bus.                                                                        |
+| `IEventSubscriber` | `Subscribe<TEvent>(Func<TEvent, Task>)` and `Unsubscribe<TEvent>(...)` on the local event bus.                                |
+
+:::info Local events
+The event bus is not limited to server events. Publish your own client-side events with `IEventPublisher` and subscribe
+to them with `IEventSubscriber` or `[ApiConsumer]`, for example to notify the UI about a login.
+:::

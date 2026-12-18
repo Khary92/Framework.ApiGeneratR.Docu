@@ -5,51 +5,50 @@ title: Dependencies
 
 # Setup Project Dependencies
 
-After creating your projects and configuring `.globalconfig`, you need to link the projects together. This ensures that both the Client and the Server can access the shared API definitions.
+After creating your projects and configuring `.globalconfig`, link the projects together so that both client and server
+can access the shared API definitions.
 
 ## 1. Link Project References
 
-To allow **ApiGeneratR** to generate the required code, the Client and Server projects must reference the shared Definitions project.
+### Client → Definitions
 
-### Client -> Definitions
+The client projects need the definitions project to use the shared contracts and the generated client API.
 
-The Client project(s) needs a reference to the Definitions project so it can use the shared contracts, request types, events, and models.
-
-```xml
-<!-- In your Client.csproj -->
+```xml title="Presentation.Web.csproj"
 <ItemGroup>
   <ProjectReference Include="..\Api.Definitions\Api.Definitions.csproj" />
 </ItemGroup>
 ```
 
-### Server -> Definitionsmei
+### Handlers → Definitions
 
-The Server project also needs a reference to the Definitions project so it can use the same shared API contract.
+The handler project implements the generated `I{Request}Handler` interfaces, which live in the definitions project.
 
-```xml
-<!-- In your Server.csproj -->
+```xml title="Core.Application.csproj"
 <ItemGroup>
   <ProjectReference Include="..\Api.Definitions\Api.Definitions.csproj" />
 </ItemGroup>
 ```
+
+### Host → Handlers
+
+The ASP.NET Core host maps the generated endpoints and registers the generated services, so it references the handler
+project (and through it the definitions project).
 
 :::info Dependency Flow
-The Definitions project is the **Single Source of Truth**. Both Client and Server depend on it, but they do not need to reference each other directly.
+The definitions project is the **single source of truth**. Client and server depend on it, but never on each other.
 :::
 
 ## 2. Build the Solution
-
-After setting up your project references, build the solution:
 
 ```bash
 dotnet build
 ```
 
-The build should complete without errors.
+The build should complete without errors. If generated types such as `IApiContainer` or `IMediator` are missing, check
+that:
 
-If you encounter issues, review the previous setup steps and verify that:
-
-- the project references are correct
-- `.globalconfig` contains the correct project names
-- the required packages and analyzer references are configured
-
+- the assembly names in `.globalconfig` are correct
+- every project that uses ApiGeneratR attributes references the generator as an analyzer
+- the definitions project contains **at least one request and one event**. The client API is only generated when both
+  exist, and the event infrastructure reports an error when there are no events at all.

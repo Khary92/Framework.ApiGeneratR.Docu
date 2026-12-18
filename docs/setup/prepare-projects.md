@@ -5,59 +5,85 @@ title: Projects
 
 # Project Setup
 
-To use **ApiGeneratR**, structure your solution into three main projects and configure the generator through `.globalconfig`.
+To use **ApiGeneratR**, structure your solution into (at least) three projects and register them in `.globalconfig`.
 
 ## 1. Project Structure
 
-Create the following projects in your solution:
+| Project         | `.globalconfig` entry             | Description                                                                                                |
+|:----------------|:----------------------------------|:-----------------------------------------------------------------------------------------------------------|
+| **Definitions** | `apigeneratr_project_definitions` | The shared API contract: requests, events and DTOs. Most of the infrastructure is generated here.          |
+| **Handlers**    | `apigeneratr_project_handler`     | The application logic with the request handlers. The mediator implementation is generated here.            |
+| **Client**      | `apigeneratr_project_clients`     | Any number of consuming applications, such as a Blazor, desktop or mobile frontend.                        |
 
-
-| Project         | Description                                                                    |
-|:----------------|:-------------------------------------------------------------------------------|
-| **Definitions** | Contains the shared API contracts, models, requests, and events.               |
-| **Client**      | The consuming application, such as a web, desktop, or mobile frontend.         |
-| **Server**      | Contains the application logic, request handlers, and server-side integration. |
+The server host (the ASP.NET Core application that maps the endpoints) can be the handler project itself or a separate
+project that references it, as in the example project (`Core.Host`).
 
 ---
 
 ## 2. Configure Project Files
 
-Add the following entries to your `.csproj` files.
-
-### 2.1 Definitions Project
+Every project that contains attributes or consumes generated code references the generator as an analyzer:
 
 ```xml
 <ItemGroup>
     <ProjectReference Include="..\ApiGeneratR\ApiGeneratR.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
 </ItemGroup>
 ```
 
-### 2.2 Server Project
+### 2.1 Definitions Project
 
-```xml
+The generated endpoints and WebSocket infrastructure use ASP.NET Core types, so the definitions project uses the web
+SDK, built as a library:
+
+```xml title="Api.Definitions.csproj"
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <OutputType>Library</OutputType>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+        <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\ApiGeneratR\ApiGeneratR.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+</Project>
+```
+
+### 2.2 Handler Project
+
+```xml title="Core.Application.csproj"
 <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <ProjectReference Include="..\Api.Definitions\Api.Definitions.csproj" />
     <ProjectReference Include="..\ApiGeneratR\ApiGeneratR.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
 </ItemGroup>
 ```
 
 ### 2.3 Client Project
 
-```xml
+```xml title="Presentation.Web.csproj"
 <ItemGroup>
+    <ProjectReference Include="..\Api.Definitions\Api.Definitions.csproj" />
     <ProjectReference Include="..\ApiGeneratR\ApiGeneratR.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
 </ItemGroup>
 ```
 
 ## 3. Add the ApiGeneratR Project
 
-Copy the ApiGeneratR project from the example repository into your solution.
+Copy the `ApiGeneratR` project from the [example repository](https://github.com/Khary92/Framework.ApiGeneratR) into
+your solution.
 
-A NuGet package would also be possible, but including the project directly gives you full control over the generator source code and behavior.
+A NuGet package would also be possible, but including the project directly gives you full control over the generator
+source code and behavior.
 
 :::warning Important
-Make sure the project names are configured correctly in `.globalconfig`.
-This is required for correct source generation.
+The generated attributes are `internal`. Every project that uses `[Request]`, `[Event]`, `[RequestHandler]` or
+`[ApiConsumer]` therefore needs its own analyzer reference to the generator.
 :::

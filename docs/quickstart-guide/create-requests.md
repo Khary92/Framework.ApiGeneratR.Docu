@@ -5,59 +5,92 @@ title: Defining Requests
 
 # Defining API Requests
 
-Requests are the payloads sent from the client to the server. Because they define the shared contract, they provide the generator with the metadata required to create the supporting infrastructure.
+Requests are the payloads sent from the client to the server. They are the shared contract, and they give the generator
+everything it needs to create the endpoint, the handler interface and the typed client method.
 
 :::warning Compilation Required
-At least one request implementation must exist for generation and compilation to succeed. An entirely empty setup can result in missing generated types or compiler errors.
+The definitions project needs at least one request **and** one event. Without them, the client API is not generated.
 :::
 
 ## 1. The `Request` Attribute
 
-Every API request must be decorated with the `[Request]` attribute. This attribute defines routing, authorization, and the logical role of the request within your API.
+Every request is decorated with `[Request(route, authProfile, requestType)]` and implements `RequestResponseTag<TResponse>`.
 
-### Parameters
+| Parameter     | Description                                                                                                                                       |
+|:--------------|:--------------------------------------------------------------------------------------------------------------------------------------------------|
+| `route`       | The route of the generated `POST` endpoint, for example `"login"` becomes `POST /login`. It must be unique.                                       |
+| `authProfile` | One of the configured [auth profiles](../setup/auth-profiles.md) or `"AllowAnonymous"`. Checked at compile time by the `AUTHANALYZE001` analyzer. |
+| `requestType` | `RequestType.Command` for write operations, `RequestType.Query` for read operations. It decides whether the request appears on `Commands` or `Queries` of the client API. |
 
-| Parameter     | Description                                                                                                                                                                               |
-|:--------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `Route`       | Defines the internal route identifier. It must be unique. Even though routing is encapsulated by the generated code, descriptive names are still recommended for diagnostics and logging. |
-| `AuthPolicy`  | Links the request to an authorization policy such as `"AllowAnonymous"` or `"User"`. These policies are configured through your `.globalconfig`.                                          |
-| `RequestType` | Defines whether the request is a `Command` (write operation) or a `Query` (read operation).                                                                                               |
+`RequestResponseTag<TResponse>` is a generated marker interface that declares the response type.
 
 ## 2. Defining a Query
 
-To define a query, create a `record` and decorate it with `[Request(...)]`. A `record` is recommended because requests are usually immutable contract types.
-
 ```csharp title="LoginQuery.cs"
+using ApiGeneratR.Attributes;
+using ApiGeneratR.Tags;
+
+namespace Api.Definitions.Requests.Queries;
+
 [Request("login", "AllowAnonymous", RequestType.Query)]
-public record LoginQuery(string Email, string Password) : RequestResponseTag<string>
+public record LoginQuery(string Email, string Password) : RequestResponseTag<LoginResponse>
 {
-    // Custom ToString for secure logging
+    // Keep secrets out of logs
     public override string ToString() => $"LoginQuery (Email: {Email}, Password: [redacted])";
 }
 ```
 
 ## 3. Defining a Command
 
-To define a command, create a command contract type and decorate it with `[Request(...)]`. In this example, the command is also implemented as a `record`, which is a good default for immutable request models.
+```csharp title="CreateUserCommand.cs"
+using Api.Definitions.Dto;
+using ApiGeneratR.Attributes;
+using ApiGeneratR.Tags;
+
+namespace Api.Definitions.Requests.Commands;
+
+[Request("create-user", "User", RequestType.Command)]
+public record CreateUserCommand(
+    string LoginName,
+    string InitialPassword,
+    string FirstName,
+    string LastName) : RequestResponseTag<CommandResponse>;
+```
+
+## 4. The Caller's Identity
+
+A request that has a property named `IdentityId` is filled in by the server: the generated endpoint replaces it with
+the identity id from the token (`ClaimTypes.NameIdentifier`) before the handler runs. The client cannot fake it.
 
 ```csharp title="ChangePasswordCommand.cs"
 [Request("change-password", "User", RequestType.Command)]
-public record ChangePasswordCommand(string OldPassword, string NewPassword, Guid IdentityId = default) : RequestResponseTag<bool>
+public record ChangePasswordCommand(string OldPassword, string NewPassword, Guid IdentityId = default)
+    : RequestResponseTag<CommandResponse>
 {
-    public override string ToString() => $"ChangePasswordCommand (OldPassword: [redacted], NewPassword: [redacted], IdentityId: [redacted])";
+    public override string ToString() =>
+        $"ChangePasswordCommand (OldPassword: [redacted], NewPassword: [redacted], IdentityId: [redacted])";
 }
 ```
 
-## 4. Key Components
+On the client, simply leave it out: `new ChangePasswordCommand(oldPassword, newPassword)`.
 
-- **`[Request]` attribute**: Defines routing, authorization, and request semantics.
-- **Contract type**: Contains the data required for server-side processing.
-- **`RequestResponseTag<T>`**: A required generic marker that defines the expected response type for the request.
+:::info
+The value is set with a `with` expression, so requests using `IdentityId` must be **records**, and the property must be
+a `Guid`.
+:::
 
-## 5. Implementation Notes
+## 5. What Gets Generated
 
-For a more complete reference with additional request patterns, see the request definitions in the example project or repository structure used by ApiGeneratR.
+For each request, the generator creates:
+
+| Where       | What                                                                                                                       |
+|:------------|:---------------------------------------------------------------------------------------------------------------------------|
+| Definitions | `I{Request}Handler` with `Task<TResponse> HandleAsync(TRequest request, CancellationToken ct = default)`                    |
+| Definitions | A `SendAsync` overload on `ICommandSender` or `IQuerySender`, and a dedicated `I{Request}Sender`                            |
+| Definitions | A minimal API endpoint inside `MapGeneratedApiEndpoints()` that returns `200 OK` with the response, or `404` for `null`     |
+| Handlers    | A `HandleAsync` overload on the `SourceMediator`, once a [handler](./create-request-handler.md) exists                      |
 
 :::tip Security Best Practice
-If a request contains sensitive information such as passwords, tokens, or internal identifiers, override `ToString()` and redact those values before they can appear in logs.
+Requests are logged with `ToString()` when logging is enabled. Override it in requests that carry passwords, tokens or
+personal data, as shown above.
 :::

@@ -5,15 +5,13 @@ title: Implementing Request Handlers
 
 # Implementing Request Handlers
 
-Once a request has been defined, it must be handled on the server.
-
-Request handlers contain the application logic for processing commands and queries. They connect the generated API contract to your application code.
+Once a request is defined, the server needs a handler for it. Handlers contain your application logic and connect the
+generated API to your code.
 
 ## 1. The `RequestHandler` Attribute
 
-Each handler must be decorated with the `[RequestHandler]` attribute.
-
-This attribute links the handler to the request type it is responsible for. Based on this information, ApiGeneratR can generate the required request pipeline and integration code.
+Decorate the handler with `[RequestHandler(typeof(TRequest))]` and implement the generated `I{Request}Handler`
+interface:
 
 ```csharp title="CreateUserCommandHandler.cs"
 using Api.Definitions.Dto;
@@ -24,69 +22,64 @@ using ApiGeneratR.Attributes;
 namespace Core.Application.Handlers;
 
 [RequestHandler(typeof(CreateUserCommand))]
-public class CreateUserCommandHandler(IEventSender eventSender) : ICreateUserCommandHandler
+public class CreateUserCommandHandler(IEventSender eventSender, UserMapper mapper, IUnitOfWork db)
+    : ICreateUserCommandHandler
 {
     public async Task<CommandResponse> HandleAsync(CreateUserCommand command, CancellationToken ct = default)
     {
-        try
-        {
-            var user = new User(params); // pseudo code
+        var user = mapper.ToDomainEntity(command);
+        db.Users.Add(user);
 
-            // IEventSender is part of the generated API
-            await eventSender.SendAsync(new UserCreatedEvent(user));
+        // Events are sent through the generated Send method
+        await mapper.ToCreatedEvent(user).Send(eventSender);
 
-            return new CommandResponse(true);
-        }
-        catch (Exception ex)
-        {
-            return new CommandResponse(false, ex.Message);
-        }
+        return new CommandResponse(true, "User created successfully");
     }
 }
 ```
 
-## 2. Handler Responsibilities
+The handler must live in the project configured as `apigeneratr_project_handler`.
 
-A request handler is responsible for exactly one request type.
+## 2. How Requests Reach the Handler
 
-Typical responsibilities include:
+```text
+Client: Api.Commands.SendAsync(command)
+  → POST /create-user                 (generated endpoint, authorization, IdentityId)
+  → IMediator.HandleAsync(command)    (generated SourceMediator, logging, exception handling)
+  → ICreateUserCommandHandler         (your code)
+```
 
-- validating input
-- calling domain or infrastructure services
-- persisting changes
-- publishing events
-- returning the expected response type
+`AddGeneratedHandlerServices()` registers the mediator and every handler, so constructor injection works as usual.
 
-A handler should focus on orchestrating a single use case.
+## 3. Sending Events
 
-## 3. Dependency Injection
+The generated `IEventSender` is injected like any other service. Each event gets a generated `Send(IEventSender)`
+method that knows its target, so the handler does not need to know who receives it:
 
-Handlers can use constructor injection to access application services, repositories, or generated API infrastructure.
+```csharp
+await new UserDeletedEvent(user.Id).Send(eventSender);
+```
 
-In the example above, `IEventSender` is injected and used to publish an event after the command has been processed successfully.
+See [Defining Events](./create-events.md) for targets.
 
-## 4. Generated Integration
+## 4. Errors
 
-Once a handler is annotated with `[RequestHandler]`, ApiGeneratR can include it in the generated request pipeline.
+By default, an exception thrown by a handler is logged by the mediator (with `apigeneratr_log_mediator`) and passed on,
+so the client receives an error status code.
 
-This typically includes:
-
-- generating request-to-handler bindings
-- routing requests to the correct handler
-- wiring the handler into the generated infrastructure
+If your responses can represent errors, enable `apigeneratr_mediator_exception_handler` and let an
+`IRequestExceptionHandler` turn exceptions into responses centrally, instead of wrapping every handler in
+`try`/`catch`. See [Advanced Options](../customization/advanced-options.md#exception-handling).
 
 ## 5. Design Guidance
 
-Keep handlers focused and predictable.
+A good handler:
 
-A good handler usually:
+- handles exactly one request type
+- coordinates one use case and delegates domain logic to dedicated services
+- sends the events that describe what changed
+- returns the response type declared by `RequestResponseTag<T>`
 
-- handles one request type
-- coordinates one use case
-- delegates complex domain logic to dedicated services
-- returns the contractually expected response type
-
-:::tip Tip
-Think of a request handler as the server-side entry point for a single use case.
+:::tip
+Think of a request handler as the server-side entry point of one use case.
 :::
-```
